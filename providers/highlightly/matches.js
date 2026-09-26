@@ -10,35 +10,33 @@ AUTHORITATIVE LIVE MATCH SOURCE
 Highlightly's /matches endpoint accepts a single
 date parameter.
 
-RAZ therefore retrieves a SMALL controlled window.
+RAZ therefore retrieves a SMALL controlled window
+for normal live/current fixture requests.
 
-IMPORTANT:
+For season-based competitions, RAZ can request the
+complete season directly from Highlightly.
 
-We do NOT request a large rolling window.
+Currently configured season competitions:
 
-The provider uses a maximum of four Highlightly
-requests for the default window:
+NPC
+    Highlightly leagueId: 68864
+    season: 2026
 
-- yesterday
-- today
-- tomorrow
-- day after tomorrow
+URC
+    Highlightly leagueId: 65460
+    season: 2026
 
-This gives RAZ:
+Premiership Rugby
+    Highlightly leagueId: 11847
+    season: 2026
 
-- yesterday's completed matches
-- today's live matches
-- today's remaining fixtures
-- near-future fixture continuity
+The season-based approach prevents completed fixtures
+from disappearing from the RAZ competition view.
 
 Multiple RAZ pages call getMatches().
 
-The cache prevents repeated Highlightly requests
-for the SAME request window.
-
-The cache is deliberately keyed by request options
-so that data for one date can NEVER be returned for
-another date.
+The cache prevents repeated Highlightly requests for
+the SAME request window.
 ==================================================
 */
 
@@ -66,25 +64,55 @@ function addDays(date, days) {
 ==================================================
 CACHE
 ==================================================
-
-Each request window gets its own cache entry.
-
-Example:
-
-2026-08-21 → separate cache
-2026-08-22 → separate cache
-2026-08-23 → separate cache
-
-This is essential because /fixtures?date=YYYY-MM-DD
-is used by the frontend for specific match dates.
-==================================================
 */
 
 const cache = new Map();
 
 const CACHE_TTL = 60 * 1000;
-const NPC_HIGHLIGHTLY_LEAGUE_ID = 68864;
-const NPC_SEASON = 2026;
+
+/*
+==================================================
+RAZ → HIGHLIGHTLY SEASON COMPETITIONS
+==================================================
+
+These competitions are requested using their complete
+Highlightly season rather than the normal rolling
+date window.
+==================================================
+*/
+
+const SEASON_COMPETITIONS = {
+  npc: {
+    leagueId: 68864,
+    season: 2026,
+  },
+
+  urc: {
+    leagueId: 65460,
+    season: 2026,
+  },
+
+  premiership: {
+    leagueId: 11847,
+    season: 2026,
+  },
+};
+
+/*
+==================================================
+RAZ → HIGHLIGHTLY LEAGUE IDS
+==================================================
+
+Used for normal date-based requests where a specific
+league filter is supplied.
+==================================================
+*/
+
+const HIGHLIGHTLY_LEAGUE_IDS = {
+  npc: 68864,
+  urc: 65460,
+  premiership: 11847,
+};
 
 /*
 ==================================================
@@ -95,36 +123,11 @@ If two pages request the SAME window at exactly
 the same time, they share the same Highlightly
 request.
 
-Different dates are allowed to have their own
-request.
-
-Example:
-
-Page A → 2026-08-22
-Page B → 2026-08-22
-
-Both share one request.
-
-But:
-
-Page A → 2026-08-22
-Page B → 2026-08-23
-
-These remain separate.
+Different requests remain separate.
 ==================================================
 */
 
 const activeRequests = new Map();
-
-/*
-==================================================
-RAZ → HIGHLIGHTLY LEAGUE IDS
-==================================================
-*/
-
-const HIGHLIGHTLY_LEAGUE_IDS = {
-  npc: 68864,
-};
 
 /*
 ==================================================
@@ -134,20 +137,28 @@ CACHE KEY
 
 function createCacheKey(options = {}) {
   const normalized = {
-    fromDate: options.fromDate || null,
-    toDate: options.toDate || null,
+    fromDate:
+      options.fromDate || null,
+
+    toDate:
+      options.toDate || null,
+
     daysBack:
       options.daysBack !== undefined
         ? Number(options.daysBack)
         : null,
+
     daysForward:
       options.daysForward !== undefined
         ? Number(options.daysForward)
         : null,
+
     ...options,
   };
 
-  return JSON.stringify(normalized);
+  return JSON.stringify(
+    normalized
+  );
 }
 
 /*
@@ -172,15 +183,18 @@ async function fetchMatchesForDate(
     params
   );
 
-  const response = await client.get(
-    "/matches",
-    {
-      params,
-    }
-  );
+  const response =
+    await client.get(
+      "/matches",
+      {
+        params,
+      }
+    );
 
   const converted =
-    convertMatches(response.data);
+    convertMatches(
+      response.data
+    );
 
   console.log(
     `🏉 HIGHLIGHTLY FIXTURES ${date}: ${converted.length}`
@@ -191,36 +205,38 @@ async function fetchMatchesForDate(
 
 /*
 ==================================================
-NPC SEASON FETCH
+SEASON FETCH
 ==================================================
 
-Bunnings NPC is a season-based dataset.
+Used for:
 
-RAZ uses:
+NPC 2026
+URC 2026
+Premiership 2026
 
-npc
-    ↓
-Highlightly leagueId 68864
-    ↓
-season 2026
+Highlightly is queried directly using:
 
-This retrieves the complete NPC season instead
-of allowing older completed matches to disappear
-from the rolling date window.
+leagueId
+season
+
+This allows RAZ to retrieve completed, current and
+future fixtures belonging to the competition season.
 ==================================================
 */
 
-async function fetchNpcSeason() {
+async function fetchSeasonMatches(
+  competition,
+  config
+) {
   const params = {
     timezone: "Africa/Johannesburg",
     limit: 100,
-    leagueId:
-      NPC_HIGHLIGHTLY_LEAGUE_ID,
-    season: NPC_SEASON,
+    leagueId: config.leagueId,
+    season: config.season,
   };
 
   console.log(
-    "🏉 NPC SEASON SEARCH:",
+    `🏉 ${competition.toUpperCase()} SEASON SEARCH:`,
     params
   );
 
@@ -238,7 +254,7 @@ async function fetchNpcSeason() {
     );
 
   console.log(
-    `🏉 HIGHLIGHTLY NPC 2026 MATCHES: ${converted.length}`
+    `🏉 HIGHLIGHTLY ${competition.toUpperCase()} ${config.season} MATCHES: ${converted.length}`
   );
 
   return converted;
@@ -253,28 +269,43 @@ WINDOW FETCH
 async function fetchMatchesWindow(
   options = {}
 ) {
-
-    /*
+  /*
   --------------------------------------------------
-  NPC SEASON MODE
+  SEASON COMPETITION MODE
   --------------------------------------------------
 
-  NPC does not use the normal rolling date window.
+  NPC
+  URC
+  Premiership
 
-  The complete 2026 season is requested directly
-  from Highlightly.
+  These competitions use their complete configured
+  Highlightly season rather than the rolling window.
   --------------------------------------------------
   */
 
-  if (
-    String(options.league || "")
-      .toLowerCase() === "npc"
-  ) {
-    return fetchNpcSeason();
+  const requestedLeague =
+    String(
+      options.league || ""
+    )
+      .trim()
+      .toLowerCase();
+
+  const seasonCompetition =
+    SEASON_COMPETITIONS[
+      requestedLeague
+    ];
+
+  if (seasonCompetition) {
+    return fetchSeasonMatches(
+      requestedLeague,
+      seasonCompetition
+    );
   }
+
   /*
   --------------------------------------------------
   DEFAULT WINDOW
+  --------------------------------------------------
 
   Yesterday
   Today
@@ -294,57 +325,75 @@ async function fetchMatchesWindow(
     ...filters
   } = options;
 
+  /*
+  --------------------------------------------------
+  LEAGUE FILTER
+  --------------------------------------------------
+  */
+
   if (league) {
-    const key = String(league)
-      .trim()
-      .toLowerCase();
+    const key =
+      String(league)
+        .trim()
+        .toLowerCase();
 
     const highlightlyLeagueId =
-      HIGHLIGHTLY_LEAGUE_IDS[key];
+      HIGHLIGHTLY_LEAGUE_IDS[
+        key
+      ];
 
-    if (highlightlyLeagueId) {
+    if (
+      highlightlyLeagueId
+    ) {
       filters.leagueId =
         highlightlyLeagueId;
     }
   }
 
-  const today = new Date();
+  const today =
+    new Date();
 
-  const startDate = fromDate
-    ? new Date(
-        `${fromDate}T00:00:00.000Z`
-      )
-    : addDays(
-        today,
-        Number(daysBack)
-          ? -Number(daysBack)
-          : -1
-      );
+  const startDate =
+    fromDate
+      ? new Date(
+          `${fromDate}T00:00:00.000Z`
+        )
+      : addDays(
+          today,
+          Number(daysBack)
+            ? -Number(daysBack)
+            : -1
+        );
 
-  const endDate = toDate
-    ? new Date(
-        `${toDate}T00:00:00.000Z`
-      )
-    : addDays(
-        today,
-        Number(daysForward)
-          ? Number(daysForward)
-          : 2
-      );
+  const endDate =
+    toDate
+      ? new Date(
+          `${toDate}T00:00:00.000Z`
+        )
+      : addDays(
+          today,
+          Number(daysForward)
+            ? Number(daysForward)
+            : 2
+        );
 
   const dates = [];
 
-  let cursor = startDate;
+  let cursor =
+    startDate;
 
-  while (cursor <= endDate) {
+  while (
+    cursor <= endDate
+  ) {
     dates.push(
       formatDate(cursor)
     );
 
-    cursor = addDays(
-      cursor,
-      1
-    );
+    cursor =
+      addDays(
+        cursor,
+        1
+      );
   }
 
   console.log(
@@ -361,7 +410,9 @@ async function fetchMatchesWindow(
 
   const allMatches = [];
 
-  for (const date of dates) {
+  for (
+    const date of dates
+  ) {
     try {
       const matches =
         await fetchMatchesForDate(
@@ -379,7 +430,9 @@ async function fetchMatchesWindow(
       ----------------------------------------------
       */
 
-      if (error.response) {
+      if (
+        error.response
+      ) {
         console.error(
           `❌ HIGHLIGHTLY ${date} FAILED:`,
           error.response.status
@@ -435,8 +488,12 @@ async function fetchMatchesWindow(
       uniqueMatches.values()
     ).sort(
       (a, b) =>
-        new Date(a.date).getTime() -
-        new Date(b.date).getTime()
+        new Date(
+          a.date
+        ).getTime() -
+        new Date(
+          b.date
+        ).getTime()
     );
 
   console.log(
@@ -456,9 +513,12 @@ async function getMatches(
   options = {}
 ) {
   const cacheKey =
-    createCacheKey(options);
+    createCacheKey(
+      options
+    );
 
-  const now = Date.now();
+  const now =
+    Date.now();
 
   /*
   --------------------------------------------------
@@ -467,11 +527,15 @@ async function getMatches(
   */
 
   const cached =
-    cache.get(cacheKey);
+    cache.get(
+      cacheKey
+    );
 
   if (
     cached &&
-    now - cached.timestamp < CACHE_TTL
+    now -
+      cached.timestamp <
+      CACHE_TTL
   ) {
     console.log(
       "⚡ HIGHLIGHTLY CACHE HIT:",
@@ -489,7 +553,9 @@ async function getMatches(
   */
 
   if (
-    activeRequests.has(cacheKey)
+    activeRequests.has(
+      cacheKey
+    )
   ) {
     console.log(
       "⏳ HIGHLIGHTLY REQUEST ALREADY RUNNING — SHARING IT:",
@@ -508,7 +574,9 @@ async function getMatches(
   */
 
   const request =
-    fetchMatchesWindow(options);
+    fetchMatchesWindow(
+      options
+    );
 
   activeRequests.set(
     cacheKey,
@@ -523,7 +591,8 @@ async function getMatches(
       cacheKey,
       {
         matches: result,
-        timestamp: Date.now(),
+        timestamp:
+          Date.now(),
       }
     );
 

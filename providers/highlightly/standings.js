@@ -24,6 +24,16 @@ Bunnings NPC
 RAZ ID: npc
 Highlightly league ID: 68864
 Available season: 2026
+
+United Rugby Championship
+RAZ ID: urc
+Highlightly league ID: 65460
+Available season: 2026
+
+Gallagher Premiership
+RAZ ID: premiership
+Highlightly league ID: 11847
+Available season: 2026
 ==================================================
 */
 
@@ -35,6 +45,8 @@ RAZ → HIGHLIGHTLY LEAGUE IDS
 
 const HIGHLIGHTLY_LEAGUE_IDS = {
   npc: 68864,
+  urc: 65460,
+  premiership: 11847,
 };
 
 /*
@@ -138,9 +150,32 @@ async function getStandings(leagueId, season) {
       }
     );
 
-    return convertStandings(
-      response.data
+    /*
+    ----------------------------------------------
+    RAW RESPONSE DIAGNOSTIC
+    ----------------------------------------------
+    */
+
+    console.log(
+      "🏆 HIGHLIGHTLY RAW STANDINGS RESPONSE:",
+      JSON.stringify(
+        response.data,
+        null,
+        2
+      )
     );
+
+    const converted =
+      convertStandings(
+        response.data
+      );
+
+    console.log(
+      "🏆 CONVERTED STANDINGS ROWS:",
+      converted.length
+    );
+
+    return converted;
   } catch (error) {
     if (error.response) {
       console.error(
