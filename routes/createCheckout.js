@@ -12,12 +12,6 @@ const paymentDispatcher = require("../payments/paymentRouter");
 
 router.post("/", async (req, res) => {
   try {
-    console.log("🧠 AUTH DEBUG:", {
-      userId: req.userId,
-      userEmail: req.userEmail,
-      headers: req.headers.authorization,
-    });
-
     const { product } = req.body || {};
     const email = req.userEmail;
     const userId = req.userId;
@@ -59,7 +53,6 @@ router.post("/", async (req, res) => {
     console.error("❌ Checkout error:", err.message);
     return res.status(500).json({
       error: "Checkout failed",
-      debug: err.message,
     });
   }
 });

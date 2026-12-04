@@ -5,9 +5,15 @@ const { getLoyalty, updateLoyalty } = require("../services/loyaltyService");
 
 /* ================= GET ================= */
 
+// Requires login (authMiddleware in server.js). Users can only read
+// and change their own loyalty record, never someone else's.
 router.get("/:userId", async (req, res) => {
   const start = Date.now();
-  const { userId } = req.params;
+  const userId = req.userId;
+
+  if (String(req.params.userId) !== String(userId)) {
+    return res.status(403).json({ error: "Forbidden" });
+  }
 
   console.log("🟢 [LOYALTY ROUTE] GET", userId);
 
@@ -34,7 +40,8 @@ router.get("/:userId", async (req, res) => {
 
 router.post("/", async (req, res) => {
   const start = Date.now();
-  const { userId, points, tier } = req.body;
+  const userId = req.userId;
+  const { points, tier } = req.body || {};
 
   console.log("🟢 [LOYALTY ROUTE] UPDATE", userId);
 
