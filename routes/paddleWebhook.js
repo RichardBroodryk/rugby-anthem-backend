@@ -32,39 +32,81 @@ const ACTIVE_TIER = "premium";
 const INACTIVE_TIER = "free";
 
 // =====================================================
-// 🔐 VERIFY SIGNATURE (NON-BLOCKING SAFE MODE)
+// 🔐 VERIFY SIGNATURE (BLOCKING)
+//
+// Paddle Billing sends a header like:
+//   Paddle-Signature: ts=1671552777;h1=eb4d0dc8...
+// The signature is an HMAC-SHA256 of "<ts>:<raw body>"
+// using the notification destination's secret key.
+// Docs: https://developer.paddle.com/webhooks/signature-verification
+//
+// Any request that fails this check is rejected, so a
+// forged "transaction.completed" cannot unlock an account.
 // =====================================================
+const MAX_SIGNATURE_AGE_SECONDS = 5 * 60;
+
 function verifyPaddleSignature(req) {
-  try {
-    const signature = req.headers["paddle-signature"];
-    const secret = process.env.PADDLE_WEBHOOK_SECRET;
+  const secret = (process.env.PADDLE_WEBHOOK_SECRET || "").trim();
+  const header = req.headers["paddle-signature"];
 
-    if (!signature || !secret) {
-      console.warn(
-        "⚠️ Missing signature or webhook secret — skipping verification"
-      );
-      return;
-    }
-
-    const payload = req.body.toString();
-
-    const expected = crypto
-      .createHmac("sha256", secret)
-      .update(payload)
-      .digest("hex");
-
-    if (signature !== expected) {
-      console.error("❌ Invalid Paddle signature");
-      throw new Error("Invalid signature");
-    }
-
-    console.log("✅ Paddle signature verified");
-  } catch (err) {
-    console.error(
-      "⚠️ Signature verification failed (non-blocking):",
-      err.message
-    );
+  if (!secret) {
+    return { ok: false, reason: "PADDLE_WEBHOOK_SECRET is not configured" };
   }
+
+  if (!header || typeof header !== "string") {
+    return { ok: false, reason: "Missing Paddle-Signature header" };
+  }
+
+  if (!Buffer.isBuffer(req.body)) {
+    return { ok: false, reason: "Webhook body was not received as raw bytes" };
+  }
+
+  const parts = {};
+  for (const piece of header.split(";")) {
+    const [key, ...rest] = piece.split("=");
+    if (key && rest.length) {
+      const k = key.trim();
+      const v = rest.join("=").trim();
+      if (k === "h1") {
+        (parts.h1 = parts.h1 || []).push(v);
+      } else {
+        parts[k] = v;
+      }
+    }
+  }
+
+  const ts = parts.ts;
+  const signatures = parts.h1 || [];
+
+  if (!ts || !/^\d+$/.test(ts) || signatures.length === 0) {
+    return { ok: false, reason: "Malformed Paddle-Signature header" };
+  }
+
+  const ageSeconds = Math.abs(Date.now() / 1000 - Number(ts));
+  if (ageSeconds > MAX_SIGNATURE_AGE_SECONDS) {
+    return { ok: false, reason: "Paddle signature timestamp too old" };
+  }
+
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(`${ts}:`)
+    .update(req.body)
+    .digest("hex");
+
+  const expectedBuf = Buffer.from(expected, "hex");
+
+  const matches = signatures.some((sig) => {
+    if (!/^[a-f0-9]+$/i.test(sig)) return false;
+    const sigBuf = Buffer.from(sig, "hex");
+    return (
+      sigBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(sigBuf, expectedBuf)
+    );
+  });
+
+  return matches
+    ? { ok: true }
+    : { ok: false, reason: "Paddle signature does not match" };
 }
 
 // =====================================================
@@ -428,7 +470,14 @@ router.post("/", async (req, res) => {
   try {
     console.log("🔥 Paddle webhook received");
 
-    verifyPaddleSignature(req);
+    const verification = verifyPaddleSignature(req);
+
+    if (!verification.ok) {
+      console.error("❌ Paddle webhook rejected:", verification.reason);
+      return res.status(401).send("Invalid signature");
+    }
+
+    console.log("✅ Paddle signature verified");
 
     let event;
     try {

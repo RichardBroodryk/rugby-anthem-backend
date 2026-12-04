@@ -23,12 +23,25 @@ const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
+const rateLimit = require("express-rate-limit");
 
 // Shared auth middleware
 const { authMiddleware } = require("./middleware/authMiddleware");
 
 // ================= INIT =================
 const app = express();
+
+// Render sits behind a proxy: trust it so rate limiting sees the real client IP
+app.set("trust proxy", 1);
+
+// Limit password guessing and mass sign-ups: 10 attempts per IP per 15 minutes
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Too many attempts. Please wait 15 minutes and try again." },
+});
 
 // ================= DB =================
 const pool = require("./db");
@@ -100,6 +113,7 @@ const loyaltyRoutes = require("./routes/loyalty");
 const videosRoutes = require("./routes/videos");
 const matchContentRoutes = require("./routes/matchContent");
 const highlightlyTest = require("./routes/highlightlyTest");
+const apiSportsProxy = require("./routes/apiSportsProxy");
 
 console.log("✅ All routes loaded");
 
@@ -123,7 +137,7 @@ function buildAccessPayload(userRow) {
 }
 
 // ================= AUTH ROUTES =================
-app.post("/api/register", async (req, res) => {
+app.post("/api/register", authLimiter, async (req, res) => {
   const { email, password } = req.body || {};
 
   if (!email || !password) {
@@ -177,13 +191,12 @@ app.post("/api/register", async (req, res) => {
 
     res.status(500).json({
       error: "Registration failed",
-      debug: err.message,
     });
   }
 });
 
 // ================= LOGIN =================
-app.post("/api/login", async (req, res) => {
+app.post("/api/login", authLimiter, async (req, res) => {
   const { email, password } = req.body || {};
 
   if (!email || !password) {
@@ -235,7 +248,6 @@ app.post("/api/login", async (req, res) => {
     console.error("❌ LOGIN ERROR:", err.message);
     res.status(500).json({
       error: "Login failed",
-      debug: err.message,
     });
   }
 });
@@ -252,7 +264,8 @@ app.use("/api", rugbyRoutes);
 app.use("/api/stats", statsGateway);
 app.use("/api/rugby", rugbyData);
 app.use("/api/news", newsRoutes);
-app.use("/api/loyalty", loyaltyRoutes);
+app.use("/api/loyalty", authMiddleware, loyaltyRoutes);
+app.use("/api/apisports", apiSportsProxy);
 app.use("/api/videos", videosRoutes);
 app.use("/api/match-content", matchContentRoutes);
 app.use("/api/highlightly", highlightlyTest);
