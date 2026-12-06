@@ -10,6 +10,7 @@
 // =====================================================
 
 const axios = require("axios");
+const { PRODUCTS, normalizeProduct, priceIdFor } = require("../lib/products");
 
 const PADDLE_API_KEY = (process.env.PADDLE_API_KEY || "").trim();
 const RAZ_PRICE_ID = (process.env.PADDLE_PRICE_RAZ || "").trim();
@@ -28,24 +29,37 @@ if (!RAZ_PRICE_ID) {
 async function createCheckout({ product, email, userId }) {
   console.log("🧾 Paddle checkout request:", { product, email, userId });
 
-  const normalizedProduct = String(product || "").toLowerCase().trim();
+  const normalizedProduct = normalizeProduct(product);
 
-  if (normalizedProduct !== "raz-premium") {
+  if (!normalizedProduct) {
     throw new Error(`Invalid checkout product: ${product}`);
+  }
+
+  const priceId = priceIdFor(normalizedProduct);
+  if (!priceId) {
+    throw new Error(
+      `No Paddle price configured for ${normalizedProduct} (${PRODUCTS[normalizedProduct].priceEnv})`
+    );
   }
 
   try {
     const payload = {
-      items: [{ price_id: RAZ_PRICE_ID, quantity: 1 }],
+      items: [{ price_id: priceId, quantity: 1 }],
       customer: {
         email,
       },
       collection_mode: "automatic",
       custom_data: {
-        product: "raz-premium",
+        product: normalizedProduct,
         user_id: String(userId),
       },
     };
+
+    // Products with their own website open Paddle checkout there
+    // (the domain must be approved in Paddle).
+    if (PRODUCTS[normalizedProduct].checkoutUrl) {
+      payload.checkout = { url: PRODUCTS[normalizedProduct].checkoutUrl };
+    }
 
     const paddleRes = await axios.post(
       "https://api.paddle.com/transactions",

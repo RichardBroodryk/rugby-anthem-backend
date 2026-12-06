@@ -26,8 +26,9 @@ const express = require("express");
 const crypto = require("crypto");
 const router = express.Router();
 const pool = require("../db");
+const { PRODUCTS, DEFAULT_PRODUCT } = require("../lib/products");
+const { grantProduct } = require("../lib/access");
 
-const ACTIVE_PRODUCT = "raz-premium";
 const ACTIVE_TIER = "premium";
 const INACTIVE_TIER = "free";
 
@@ -318,18 +319,31 @@ async function handleTransactionCompleted(event, eventType, eventId) {
     return;
   }
 
-  if (product && product !== ACTIVE_PRODUCT) {
+  // Older transactions carry no product: those are RAZ International.
+  const paidProduct = product || DEFAULT_PRODUCT;
+
+  if (!PRODUCTS[paidProduct]) {
     console.warn(
-      `⚠️ Ignoring transaction.completed for unsupported product "${product}"`
+      `⚠️ Ignoring transaction.completed for unsupported product "${paidProduct}"`
     );
     return;
   }
 
-  await setUserAccess({
+  // Record ownership of this product (one row per user + product).
+  await grantProduct({
     userId,
-    hasAccess: true,
-    customerId,
+    product: paidProduct,
+    transactionId: data?.id || null,
   });
+
+  // RAZ International also keeps the original fast-access flag.
+  if (PRODUCTS[paidProduct].legacyFlag) {
+    await setUserAccess({
+      userId,
+      hasAccess: true,
+      customerId,
+    });
+  }
 
   if (subscriptionId) {
     await upsertSubscription({

@@ -9,10 +9,11 @@
 const express = require("express");
 const router = express.Router();
 const paymentDispatcher = require("../payments/paymentRouter");
+const { normalizeProduct } = require("../lib/products");
 
 router.post("/", async (req, res) => {
   try {
-    const { product } = req.body || {};
+    const product = normalizeProduct(req.body?.product);
     const email = req.userEmail;
     const userId = req.userId;
 
@@ -24,10 +25,6 @@ router.post("/", async (req, res) => {
     });
 
     if (!product) {
-      return res.status(400).json({ error: "Product is required" });
-    }
-
-    if (product !== "raz-premium") {
       return res.status(400).json({ error: "Invalid product" });
     }
 

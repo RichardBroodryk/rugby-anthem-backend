@@ -15,16 +15,17 @@ const express = require("express");
 const router = express.Router();
 const pool = require("../db");
 const { authMiddleware } = require("../middleware/authMiddleware");
+const { productOrDefault } = require("../lib/products");
+const { hasProductAccess } = require("../lib/access");
 
-function buildAccessPayload(userRow, subscriptionRow = null) {
+function buildAccessPayload(userRow, hasAccess, product, subscriptionRow = null) {
   const tier = String(userRow?.tier || "free").toLowerCase();
-  const isActive = userRow?.is_active === true;
-  const hasAccess = tier === "premium" && isActive;
 
   return {
     access: hasAccess ? "active" : "inactive",
     hasAccess,
     tier, // temporary compatibility field; remove after frontend cleanup
+    product,
     source: subscriptionRow ? "users+subscriptions" : "users",
     subscription: subscriptionRow
       ? {
@@ -94,7 +95,9 @@ router.get("/", authMiddleware, async (req, res) => {
 
     const subscription = subscriptionRes.rows[0] || null;
 
-    return res.json(buildAccessPayload(user, subscription));
+    const product = productOrDefault(req.query?.product);
+    const hasAccess = await hasProductAccess(user, product);
+    return res.json(buildAccessPayload(user, hasAccess, product, subscription));
   } catch (err) {
     console.error("Subscription status error:", err);
     return res.status(500).json({
@@ -155,7 +158,9 @@ router.get("/status", authMiddleware, async (req, res) => {
 
     const subscription = subscriptionRes.rows[0] || null;
 
-    return res.json(buildAccessPayload(user, subscription));
+    const product = productOrDefault(req.query?.product);
+    const hasAccess = await hasProductAccess(user, product);
+    return res.json(buildAccessPayload(user, hasAccess, product, subscription));
   } catch (err) {
     console.error("Subscription status error:", err);
     return res.status(500).json({
