@@ -27,6 +27,8 @@ const rateLimit = require("express-rate-limit");
 
 // Shared auth middleware
 const { authMiddleware } = require("./middleware/authMiddleware");
+const { productOrDefault } = require("./lib/products");
+const { ensureAccessSchema, hasProductAccess, accessPayload } = require("./lib/access");
 
 // ================= INIT =================
 const app = express();
@@ -60,6 +62,10 @@ const allowedOrigins = new Set([
   "http://localhost:5173",
   "https://www.rugbyanthemzone.com",
   "https://rugbyanthemzone.com",
+  // RAZ 7evens
+  "https://www.raz7evens.co.za",
+  "https://raz7evens.co.za",
+  "https://raz-7evens.vercel.app",
 ]);
 
 const corsOptions = {
@@ -117,28 +123,11 @@ const apiSportsProxy = require("./routes/apiSportsProxy");
 
 console.log("✅ All routes loaded");
 
-// =====================================================
-// ACCESS HELPERS
-// Transitional one-tier model:
-//
-// - users.tier is still present for legacy compatibility
-// - "premium" is treated as the paid RAZ access flag for now
-// - "free" means account exists but no paid access yet
-// =====================================================
-function buildAccessPayload(userRow) {
-  const tier = String(userRow?.tier || "free").toLowerCase();
-  const hasAccess = tier === "premium" && userRow?.is_active === true;
-
-  return {
-    access: hasAccess ? "active" : "inactive",
-    hasAccess,
-    tier, // transitional legacy field; remove later once frontend is fully cleaned
-  };
-}
 
 // ================= AUTH ROUTES =================
 app.post("/api/register", authLimiter, async (req, res) => {
   const { email, password } = req.body || {};
+  const product = productOrDefault(req.body?.product);
 
   if (!email || !password) {
     return res.status(400).json({ error: "Email and password required" });
@@ -180,7 +169,8 @@ app.post("/api/register", authLimiter, async (req, res) => {
       token,
       userId: newUser.id,
       email: newUser.email,
-      ...buildAccessPayload(newUser),
+      product,
+      ...accessPayload(newUser, await hasProductAccess(newUser, product)),
     });
   } catch (err) {
     console.error("❌ REGISTER ERROR:", err.message);
@@ -198,6 +188,7 @@ app.post("/api/register", authLimiter, async (req, res) => {
 // ================= LOGIN =================
 app.post("/api/login", authLimiter, async (req, res) => {
   const { email, password } = req.body || {};
+  const product = productOrDefault(req.body?.product);
 
   if (!email || !password) {
     return res.status(400).json({ error: "Email and password required" });
@@ -242,7 +233,8 @@ app.post("/api/login", authLimiter, async (req, res) => {
       token,
       userId: user.id,
       email: user.email,
-      ...buildAccessPayload(user),
+      product,
+      ...accessPayload(user, await hasProductAccess(user, product)),
     });
   } catch (err) {
     console.error("❌ LOGIN ERROR:", err.message);
@@ -287,6 +279,10 @@ app.get("/", (_req, res) => {
 const PORT = process.env.PORT || 4000;
 
 console.log("🚀 USING PORT:", PORT);
+
+ensureAccessSchema()
+  .then(() => console.log("✅ user_products table ready"))
+  .catch((err) => console.error("❌ Could not prepare user_products table:", err.message));
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`🚀 Server running on port ${PORT}`);
