@@ -66,7 +66,15 @@ const allowedOrigins = new Set([
   "https://www.raz7evens.co.za",
   "https://raz7evens.co.za",
   "https://raz-7evens.vercel.app",
+  "https://rugby-anthem-zone-3.vercel.app",
 ]);
+
+// Vercel deployments of our own frontends (production and preview builds),
+// e.g. https://rugby-anthem-zone-3-abc123-richardbroodryks-projects.vercel.app
+const allowedOriginPatterns = [
+  /^https:\/\/rugby-anthem-zone-3-[a-z0-9-]+-richardbroodryks-projects\.vercel\.app$/,
+  /^https:\/\/raz-7evens-[a-z0-9-]+-richardbroodryks-projects\.vercel\.app$/,
+];
 
 const corsOptions = {
   origin(origin, callback) {
@@ -75,7 +83,10 @@ const corsOptions = {
       return callback(null, true);
     }
 
-    if (allowedOrigins.has(origin)) {
+    if (
+      allowedOrigins.has(origin) ||
+      allowedOriginPatterns.some((re) => re.test(origin))
+    ) {
       return callback(null, true);
     }
 
